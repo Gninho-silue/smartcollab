@@ -1,0 +1,368 @@
+import { Request, Response } from 'express';
+import statusService from '../services/statusService';
+import { UpdateStatusData } from '../types/chat';
+
+export class StatusController {
+  // Mettre à jour le statut d'un utilisateur
+  static async updateUserStatus(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = (req as any).user.id;
+      const { workspaceId } = req.params;
+      const statusData: UpdateStatusData = req.body;
+
+      if (!workspaceId) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId is required'
+        });
+        return;
+      }
+
+      const status = await statusService.updateUserStatus(userId, workspaceId, statusData);
+
+      res.json({
+        success: true,
+        data: status,
+        message: 'Statut mis à jour avec succès'
+      });
+    } catch (error: any) {
+      console.error('Update status error:', error);
+      res.status(400).json({
+        success: false,
+        error: error.message || 'Error while updating user status'
+      });
+    }
+  }
+
+  // Obtenir le statut d'un utilisateur
+  static async getUserStatus(req: Request, res: Response): Promise<void> {
+    try {
+      const { userId, workspaceId } = req.params;
+
+      if (!userId || !workspaceId) {
+        res.status(400).json({
+          success: false,
+          error: 'userId and workspaceId are required'
+        });
+        return;
+      }
+
+      const status = await statusService.getUserStatus(userId, workspaceId);
+
+      if (!status) {
+        res.status(404).json({
+          success: false,
+          error: 'Status not found'
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        data: status,
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Get user status error:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Error while getting user status'
+      });
+    }
+  }
+
+  // Obtenir tous les statuts d'un workspace
+  static async getWorkspaceStatuses(req: Request, res: Response): Promise<void> {
+    try {
+      const { workspaceId } = req.params;
+
+      if (!workspaceId) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId is required'
+        });
+        return;
+      }
+
+      const statuses = await statusService.getWorkspaceStatuses(workspaceId);
+
+      res.json({
+        success: true,
+        data: {
+          statuses,
+          total: statuses.length
+        },
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Get workspace statuses error:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Error while getting workspace statuses'
+      });
+    }
+  }
+
+  // Mettre à jour l'activité d'un utilisateur
+  static async updateUserActivity(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = (req as any).user.id;
+      const { workspaceId } = req.params;
+
+      if (!workspaceId) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId is required'
+        });
+        return;
+      }
+
+      await statusService.updateUserActivity(userId, workspaceId);
+
+      res.json({
+        success: true,
+        message: 'Activity updated successfully'
+      });
+    } catch (error: any) {
+      console.error('Update activity error:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Error while updating user activity'
+      });
+    }
+  }
+
+  // Marquer un utilisateur comme absent
+  static async markUserAway(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = (req as any).user.id;
+      const { workspaceId } = req.params;
+
+      if (!workspaceId) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId is required'
+        });
+        return;
+      }
+
+      await statusService.markUserAway(userId, workspaceId);
+
+      res.json({
+        success: true,
+        message: 'User marked as away'
+      });
+    } catch (error: any) {
+      console.error('Mark user away error:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Error marking user away'
+      });
+    }
+  }
+
+  // Marquer un utilisateur comme occupé
+  static async markUserBusy(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = (req as any).user.id;
+      const { workspaceId } = req.params;
+
+      if (!workspaceId) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId is required'
+        });
+        return;
+      }
+
+      await statusService.markUserBusy(userId, workspaceId);
+
+      res.json({
+        success: true,
+        message: 'User marked as busy'
+      });
+    } catch (error: any) {
+      console.error('Mark user busy error:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Error marking user busy'
+      });
+    }
+  }
+
+  // Marquer un utilisateur comme "ne pas déranger"
+  static async markUserDnd(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = (req as any).user.id;
+      const { workspaceId } = req.params;
+
+      if (!workspaceId) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId is required'
+        });
+        return;
+      }
+
+      await statusService.markUserDnd(userId, workspaceId);
+
+      res.json({
+        success: true,
+        message: 'User marked as "do not disturb"'
+      });
+    } catch (error: any) {
+      console.error('Mark user DND error:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Error marking user DND'
+      });
+    }
+  }
+
+  // Marquer un utilisateur comme hors ligne
+  static async markUserOffline(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = (req as any).user.id;
+      const { workspaceId } = req.params;
+
+      if (!workspaceId) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId is required'
+        });
+        return;
+      }
+
+      await statusService.markUserOffline(userId, workspaceId);
+
+      res.json({
+        success: true,
+        message: 'User marked as offline'
+      });
+    } catch (error: any) {
+      console.error('Mark user offline error:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Error marking user offline'
+      });
+    }
+  }
+
+  // Obtenir les utilisateurs en ligne d'un workspace
+  static async getOnlineUsers(req: Request, res: Response): Promise<void> {
+    try {
+      const { workspaceId } = req.params;
+
+      if (!workspaceId) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId is required'
+        });
+        return;
+      }
+
+      const users = await statusService.getOnlineUsers(workspaceId);
+
+      res.json({
+        success: true,
+        data: users,
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Get online users error:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Error getting online users'
+      });
+    }
+  }
+
+  // Obtenir les utilisateurs absents d'un workspace
+  static async getAwayUsers(req: Request, res: Response): Promise<void> {
+    try {
+      const { workspaceId } = req.params;
+
+      if (!workspaceId) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId is required'
+        });
+        return;
+      }
+
+      const users = await statusService.getAwayUsers(workspaceId);
+
+      res.json({
+        success: true,
+        data: users,
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Get away users error:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Error getting away users'
+      });
+    }
+  }
+
+  // Obtenir les statistiques des statuts pour un workspace
+  static async getWorkspaceStatusStats(req: Request, res: Response): Promise<void> {
+    try {
+      const { workspaceId } = req.params;
+
+      if (!workspaceId) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId is required'
+        });
+        return;
+      }
+
+      const stats = await statusService.getWorkspaceStatusStats(workspaceId);
+
+      res.json({
+        success: true,
+        data: stats,
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Get status stats error:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Error getting status stats'
+      });
+    }
+  }
+
+  // Définir un statut personnalisé
+  static async setCustomStatus(req: Request, res: Response): Promise<void> {
+    try {
+      const userId = (req as any).user.id;
+      const { workspaceId } = req.params;
+      const { custom_status } = req.body;
+
+      if (!workspaceId || !custom_status) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId and custom_status are required'
+        });
+        return;
+      }
+
+      const status = await statusService.setCustomStatus(userId, workspaceId, custom_status);
+
+      res.json({
+        success: true,
+        data: status,
+        message: 'Custom status set successfully'
+      });
+    } catch (error: any) {
+      console.error('Set custom status error:', error);
+      res.status(400).json({
+        success: false,
+        error: error.message || 'Error setting custom status'
+      });
+    }
+  }
+}

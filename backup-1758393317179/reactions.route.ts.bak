@@ -1,0 +1,19 @@
+import { Router } from 'express';
+import { ReactionController } from '../controllers/reaction.controller';
+import { authenticateToken } from '../middlewares/auth';
+
+const router = Router();
+
+// Middleware d'authentification pour toutes les routes
+router.use(authenticateToken);
+
+// Routes pour les réactions
+router.post('/add', ReactionController.addReaction);
+router.delete('/remove', ReactionController.removeReaction);
+router.get('/message/:messageId', ReactionController.getMessageReactions);
+router.get('/user/:messageId', ReactionController.getUserReactionsOnMessage);
+router.get('/count/:messageId', ReactionController.getMessageReactionCount);
+router.get('/workspace/:workspaceId/popular', ReactionController.getWorkspacePopularReactions);
+router.get('/workspace/:workspaceId/stats', ReactionController.getWorkspaceReactionStats);
+
+export default router;

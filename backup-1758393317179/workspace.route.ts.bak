@@ -1,0 +1,82 @@
+import { Router } from 'express';
+import { WorkspaceController } from '../controllers/workspace.controller';
+import { authenticateToken } from '../middlewares/auth';
+import { 
+  requireWorkspaceRead,
+  requireWorkspaceWrite,
+  requireAdminAccess,
+  requireOwnerAccess,
+  requireMemberManagement,
+  requireSettingsManagement
+} from '../middlewares/permissions';
+import { validateRequest, validateParams } from '../middlewares/validation';
+import { workspaceSchemas } from '../validators/schemas';
+
+const router = Router();
+
+// Toutes les routes workspace nécessitent une authentification
+router.use(authenticateToken);
+
+// Routes de base des workspaces
+router.post('/', WorkspaceController.createWorkspace); // Créateur automatiquement owner
+router.get('/user', WorkspaceController.getUserWorkspaces); // Ses propres workspaces
+
+// 🚀 NOUVELLE ROUTE AVEC PAGINATION
+// Récupérer les workspaces de l'utilisateur avec pagination
+router.get('/user/paginated', WorkspaceController.getUserWorkspacesPaginated);
+
+// Routes avec permissions spécifiques
+router.get('/:workspaceId', 
+  requireWorkspaceRead, 
+  validateParams(workspaceSchemas.getById), 
+  WorkspaceController.getWorkspaceById
+);
+
+router.put('/:workspaceId', 
+  requireSettingsManagement, 
+  validateRequest(workspaceSchemas.update), 
+  validateParams(workspaceSchemas.getById), 
+  WorkspaceController.updateWorkspace
+);
+
+router.delete('/:workspaceId', 
+  requireOwnerAccess, 
+  validateParams(workspaceSchemas.getById), 
+  WorkspaceController.deleteWorkspace
+);
+
+// Routes de gestion des membres
+router.post('/:workspaceId/members', 
+  requireMemberManagement, 
+  validateRequest(workspaceSchemas.addMember), 
+  validateParams(workspaceSchemas.getById), 
+  WorkspaceController.addMember
+);
+
+router.delete('/:workspaceId/members/:userId', 
+  requireMemberManagement, 
+  validateParams(workspaceSchemas.removeMember), 
+  WorkspaceController.removeMember
+);
+
+router.put('/:workspaceId/members/:userId/role', 
+  requireAdminAccess, 
+  validateRequest(workspaceSchemas.updateMemberRole), 
+  validateParams(workspaceSchemas.updateMemberRoleParams), 
+  WorkspaceController.updateMemberRole
+);
+
+router.get('/:workspaceId/members', 
+  requireWorkspaceRead, 
+  validateParams(workspaceSchemas.getById), 
+  WorkspaceController.getWorkspaceMembers
+);
+
+// Routes pour les tâches du workspace
+router.get('/:workspaceId/tasks', 
+  requireWorkspaceRead, 
+  validateParams(workspaceSchemas.getById), 
+  WorkspaceController.getWorkspaceTasks
+);
+
+export default router;

@@ -1,0 +1,32 @@
+import { Router } from 'express';
+import { StatusController } from '../controllers/status.controller';
+import { authenticateToken } from '../middlewares/auth';
+
+const router = Router();
+
+// Middleware d'authentification pour toutes les routes
+router.use(authenticateToken);
+
+// Routes pour les statuts
+router.put('/workspace/:workspaceId', StatusController.updateUserStatus);
+router.get('/user/:userId/workspace/:workspaceId', StatusController.getUserStatus);
+router.get('/workspace/:workspaceId', StatusController.getWorkspaceStatuses);
+router.post('/workspace/:workspaceId/activity', StatusController.updateUserActivity);
+
+// Routes pour les statuts spécifiques
+router.post('/workspace/:workspaceId/away', StatusController.markUserAway);
+router.post('/workspace/:workspaceId/busy', StatusController.markUserBusy);
+router.post('/workspace/:workspaceId/dnd', StatusController.markUserDnd);
+router.post('/workspace/:workspaceId/offline', StatusController.markUserOffline);
+
+// Routes pour obtenir les utilisateurs par statut
+router.get('/workspace/:workspaceId/online', StatusController.getOnlineUsers);
+router.get('/workspace/:workspaceId/away', StatusController.getAwayUsers);
+
+// Routes pour les statistiques
+router.get('/workspace/:workspaceId/stats', StatusController.getWorkspaceStatusStats);
+
+// Route pour le statut personnalisé
+router.post('/workspace/:workspaceId/custom', StatusController.setCustomStatus);
+
+export default router;

@@ -1,0 +1,8 @@
+
+# 🔐 Environment & Security
+.env
+.env.local
+.env.production
+*.key
+*.pem
+

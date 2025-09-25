@@ -1,0 +1,1010 @@
+import { Server as SocketIOServer, Socket } from 'socket.io';
+import { Server as HTTPServer } from 'http';
+import { AuthenticatedRequest } from '../types';
+import chatService from './chatService';
+import workspaceService from './workspaceService';
+import authService from './authService';
+import notificationService from './notificationService';
+import { pgPool } from '../config/database';
+
+export interface SocketUser {
+  id: string;
+  username: string;
+  workspaceId?: string;
+  roomId?: string;
+  status: 'online' | 'away' | 'focus';
+  lastActivity: Date;
+}
+
+export interface ChatEvent {
+  type: 'message' | 'typing' | 'read' | 'reaction' | 'delete' | 'edit';
+  data: any;
+  timestamp: Date;
+}
+
+export interface TypingIndicator {
+  userId: string;
+  username: string;
+  workspaceId: string;
+  roomId?: string;
+  isTyping: boolean;
+}
+
+class WebSocketService {
+  private io: SocketIOServer;
+  private connectedUsers: Map<string, SocketUser> = new Map();
+  private workspaceRooms: Map<string, Set<string>> = new Map(); // workspaceId -> Set of socketIds
+
+  constructor(server: HTTPServer) {
+    this.io = new SocketIOServer(server, {
+      cors: {
+        origin: process.env.CLIENT_URL || "http://localhost:5173",
+        methods: ["GET", "POST"],
+        credentials: true
+      },
+      transports: ['websocket', 'polling']
+    });
+
+    this.setupMiddleware();
+    this.setupEventHandlers();
+  }
+
+  private setupMiddleware() {
+    // Middleware d'authentification pour les WebSockets
+    this.io.use(async (socket, next) => {
+      try {
+        // ✅ Permettre la connexion initiale sans token
+        // L'authentification sera vérifiée lors des événements spécifiques
+        socket.data.user = {
+          id: 'anonymous',
+          username: 'anonymous',
+          email: 'anonymous@example.com'
+        };
+
+        next();
+      } catch (error) {
+        next(new Error('Authentication failed'));
+      }
+    });
+  }
+
+  private setupEventHandlers() {
+    this.io.on('connection', (socket: Socket) => {
+      console.log(`🔗 New WebSocket connection: ${socket.id}`);
+      
+      // ✅ Événement d'authentification
+      socket.on('authenticate', async (data: { token: string }) => {
+        try {
+          const payload = authService.verifyToken(data.token);
+          if (!payload) {
+            socket.emit('auth_error', { error: 'Invalid or expired token' });
+            return;
+          }
+
+          // Mettre à jour les informations utilisateur
+          socket.data.user = {
+            id: payload.userId,
+            username: payload.username,
+            email: payload.email
+          };
+
+          console.log(`✅ User authenticated: ${payload.username} (${payload.userId})`);
+          
+          // Émettre la confirmation d'authentification
+          socket.emit('authenticated', {
+            userId: payload.userId,
+            username: payload.username,
+            timestamp: new Date()
+          });
+
+          // Maintenant on peut gérer les événements authentifiés
+          this.handleConnection(socket);
+          this.handleDisconnection(socket);
+          this.handleChatEvents(socket);
+          this.handleWorkspaceEvents(socket);
+          this.handleTypingEvents(socket);
+          this.handleNotificationEvents(socket);
+          this.handleDocumentEvents(socket);
+
+        } catch (error) {
+          console.error('Authentication error:', error);
+          socket.emit('auth_error', { error: 'Authentication failed' });
+        }
+      });
+
+      // Événements de base (sans authentification)
+      this.handleBasicEvents(socket);
+    });
+  }
+
+  private handleConnection(socket: Socket) {
+    const user: SocketUser = {
+      id: socket.data.user.id,
+      username: socket.data.user.username,
+      status: 'online',
+      lastActivity: new Date()
+    };
+
+    this.connectedUsers.set(socket.id, user);
+    
+    // Émettre l'événement de connexion
+    socket.emit('connected', {
+      userId: user.id,
+      username: user.username,
+      timestamp: new Date()
+    });
+
+    // Émettre la liste des utilisateurs connectés
+    this.broadcastUserList();
+  }
+
+  private handleDisconnection(socket: Socket) {
+    const user = this.connectedUsers.get(socket.id);
+    if (user) {
+      console.log(`User disconnected: ${user.username} (${user.id})`);
+      
+      // Retirer de la salle workspace si présente
+      if (user.workspaceId) {
+        this.leaveWorkspace(socket.id, user.workspaceId);
+      }
+
+      // Retirer de la salle de chat si présente
+      if (user.roomId) {
+        this.leaveChatRoom(socket.id, user.roomId);
+      }
+
+      this.connectedUsers.delete(socket.id);
+      this.broadcastUserList();
+    }
+  }
+
+  private handleChatEvents(socket: Socket) {
+    // Rejoindre une salle de chat
+    socket.on('join_chat_room', async (data: { workspaceId: string; roomId: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        // Vérifier l'accès à la salle en vérifiant directement dans la table chat_rooms
+        const memberCheck = await pgPool.query(
+          'SELECT 1 FROM chat_rooms WHERE id = $1 AND $2 = ANY(members)',
+          [data.roomId, user.id]
+        );
+
+        if (memberCheck.rowCount === 0) {
+          socket.emit('error', { message: 'Access denied to chat room' });
+          return;
+        }
+
+        // Rejoindre la salle de chat
+        socket.join(`chat_room:${data.roomId}`);
+        user.roomId = data.roomId;
+
+        console.log(`✅ User ${user.username} joined chat room: ${data.roomId}`);
+
+        // Notifier les autres utilisateurs
+        socket.to(`chat_room:${data.roomId}`).emit('user_joined_room', {
+          userId: user.id,
+          username: user.username,
+          timestamp: new Date()
+        });
+
+      } catch (error) {
+        console.error('❌ Error joining chat room:', error);
+        socket.emit('error', { message: 'Failed to join chat room' });
+      }
+    });
+
+    // Quitter une salle de chat
+    socket.on('leave_chat_room', (data: { roomId: string }) => {
+      const user = this.connectedUsers.get(socket.id);
+      if (!user) return;
+
+      socket.leave(`chat_room:${data.roomId}`);
+      user.roomId = undefined;
+
+      console.log(`👋 User ${user.username} left chat room: ${data.roomId}`);
+
+      // Notifier les autres utilisateurs
+      socket.to(`chat_room:${data.roomId}`).emit('user_left_room', {
+        userId: user.id,
+        username: user.username,
+        timestamp: new Date()
+      });
+    });
+
+    // ✅ NOUVEAU : Gérer l'envoi de message via WebSocket
+    socket.on('message_sent', async (data: { workspaceId: string; roomId: string; messageId: string; replyTo?: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        console.log('📤 Message sent event received:', data);
+
+        // Récupérer le message complet depuis la base
+        const message = await chatService.getMessageById(data.messageId);
+        if (!message) {
+          console.log('❌ Message not found:', data.messageId);
+          return;
+        }
+
+        // Émettre le message à tous les utilisateurs de la salle
+        const eventData = {
+          message: {
+            ...message,
+            username: user.username
+          }
+        };
+
+        console.log('📡 Broadcasting message to room:', data.roomId);
+        this.io.to(`chat_room:${data.roomId}`).emit('new_message', eventData);
+
+      } catch (error) {
+        console.error('❌ Error handling message_sent:', error);
+      }
+    });
+
+    // ✅ NOUVEAU : Gérer la modification de message
+    socket.on('message_edited', async (data: { workspaceId: string; roomId: string; messageId: string; newContent: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        console.log('✏️ Message edited event received:', data);
+
+        // Émettre la modification à tous les utilisateurs de la salle
+        const eventData = {
+          messageId: data.messageId,
+          newContent: data.newContent,
+          editedBy: user.id,
+          timestamp: new Date()
+        };
+
+        this.io.to(`chat_room:${data.roomId}`).emit('message_edited', eventData);
+
+      } catch (error) {
+        console.error('❌ Error handling message_edited:', error);
+      }
+    });
+
+    // ✅ NOUVEAU : Gérer la suppression de message
+    socket.on('message_deleted', async (data: { workspaceId: string; roomId: string; messageId: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        console.log('🗑️ Message deleted event received:', data);
+
+        // Émettre la suppression à tous les utilisateurs de la salle
+        const eventData = {
+          messageId: data.messageId,
+          deletedBy: user.id,
+          timestamp: new Date()
+        };
+
+        this.io.to(`chat_room:${data.roomId}`).emit('message_deleted', eventData);
+
+      } catch (error) {
+        console.error('❌ Error handling message_deleted:', error);
+      }
+    });
+
+    // ✅ NOUVEAU : Gérer l'indicateur de frappe
+    socket.on('typing_indicator', async (data: { workspaceId: string; roomId: string; userId: string; username: string; isTyping: boolean }) => {
+      try {
+        console.log('⌨️ Typing indicator received:', data);
+
+        // Émettre l'indicateur de frappe à tous les utilisateurs de la salle
+        const eventData = {
+          userId: data.userId,
+          username: data.username,
+          isTyping: data.isTyping,
+          timestamp: new Date()
+        };
+
+        this.io.to(`chat_room:${data.roomId}`).emit('typing_indicator', eventData);
+
+      } catch (error) {
+        console.error('❌ Error handling typing_indicator:', error);
+      }
+    });
+
+    // Envoyer l'historique des messages
+    socket.on('get_chat_history', async (data: { workspaceId: string; roomId: string; limit?: number }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        const messages = await chatService.getRoomMessages(data.roomId, data.limit || 50);
+        console.log('📚 Sending chat history:', messages.length, 'messages');
+        socket.emit('chat_history', { messages });
+
+      } catch (error) {
+        console.error('❌ Error getting chat history:', error);
+        socket.emit('error', { message: 'Failed to get chat history' });
+      }
+    });
+
+    // Envoyer un message (ancien format pour compatibilité)
+    socket.on('send_message', async (data: { content: string; workspaceId: string; roomId?: string; replyTo?: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) {
+          console.log('❌ No user found for socket:', socket.id);
+          return;
+        }
+
+        console.log('📤 Processing message from user:', user.username, 'in room:', data.roomId);
+
+        // Créer le message
+        const message = await chatService.createMessage({
+          content: data.content,
+          workspace_id: data.workspaceId,
+          user_id: user.id,
+          reply_to: data.replyTo,
+          message_type: 'text'
+        });
+
+        console.log('✅ Message created:', message.id);
+
+        // Émettre le message à tous les utilisateurs de la salle
+        const eventData = {
+          ...message,
+          username: user.username,
+          timestamp: new Date()
+        };
+
+        if (data.roomId) {
+          // ✅ Émettre vers la salle de chat spécifique
+          console.log('📡 Emitting to chat room:', `chat_room:${data.roomId}`);
+          this.io.to(`chat_room:${data.roomId}`).emit('new_message', eventData);
+          
+          // ✅ Émettre aussi vers le workspace pour compatibilité
+          this.io.to(`workspace:${data.workspaceId}`).emit('new_message', eventData);
+        } else {
+          // Émettre vers le workspace entier
+          console.log('📡 Emitting to workspace:', `workspace:${data.workspaceId}`);
+          this.io.to(`workspace:${data.workspaceId}`).emit('new_message', eventData);
+        }
+
+        // Émettre une notification de mention si nécessaire
+        this.handleMentions(message, data.workspaceId, data.roomId);
+
+      } catch (error) {
+        console.error('❌ Error sending message:', error);
+        socket.emit('error', { message: 'Failed to send message' });
+      }
+    });
+
+    // Modifier un message
+    socket.on('edit_message', async (data: { messageId: string; content: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        const message = await chatService.updateMessage(data.messageId, user.id, {
+          content: data.content
+        });
+
+        // Émettre la modification
+        const eventData = {
+          ...message,
+          username: user.username,
+          timestamp: new Date()
+        };
+
+        if (user.roomId) {
+          this.io.to(`chat_room:${user.roomId}`).emit('message_edited', eventData);
+        } else if (user.workspaceId) {
+          this.io.to(`workspace:${user.workspaceId}`).emit('message_edited', eventData);
+        }
+
+      } catch (error) {
+        socket.emit('error', { message: 'Failed to edit message' });
+      }
+    });
+
+    // Supprimer un message
+    socket.on('delete_message', async (data: { messageId: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        await chatService.deleteMessage(data.messageId, user.id);
+
+        // Émettre la suppression
+        const eventData = {
+          messageId: data.messageId,
+          deletedBy: user.id,
+          timestamp: new Date()
+        };
+
+        if (user.roomId) {
+          this.io.to(`chat_room:${user.roomId}`).emit('message_deleted', eventData);
+        } else if (user.workspaceId) {
+          this.io.to(`workspace:${user.workspaceId}`).emit('message_deleted', eventData);
+        }
+
+      } catch (error) {
+        socket.emit('error', { message: 'Failed to delete message' });
+      }
+    });
+
+    // ✅ NOUVEAUX ÉVÉNEMENTS : Réactions aux messages
+    socket.on('add_reaction', async (data: { messageId: string; emoji: string; workspaceId: string; roomId?: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        console.log('😊 Add reaction event received:', data);
+
+        // Émettre la réaction à tous les utilisateurs de la salle
+        const eventData = {
+          messageId: data.messageId,
+          emoji: data.emoji,
+          userId: user.id,
+          username: user.username,
+          timestamp: new Date()
+        };
+
+        if (data.roomId) {
+          this.io.to(`chat_room:${data.roomId}`).emit('reaction_added', eventData);
+        } else {
+          this.io.to(`workspace:${data.workspaceId}`).emit('reaction_added', eventData);
+        }
+
+      } catch (error) {
+        console.error('❌ Error handling add_reaction:', error);
+      }
+    });
+
+    socket.on('remove_reaction', async (data: { messageId: string; emoji: string; workspaceId: string; roomId?: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        console.log('🗑️ Remove reaction event received:', data);
+
+        // Émettre la suppression de réaction à tous les utilisateurs de la salle
+        const eventData = {
+          messageId: data.messageId,
+          emoji: data.emoji,
+          userId: user.id,
+          username: user.username,
+          timestamp: new Date()
+        };
+
+        if (data.roomId) {
+          this.io.to(`chat_room:${data.roomId}`).emit('reaction_removed', eventData);
+        } else {
+          this.io.to(`workspace:${data.workspaceId}`).emit('reaction_removed', eventData);
+        }
+
+      } catch (error) {
+        console.error('❌ Error handling remove_reaction:', error);
+      }
+    });
+
+    // ✅ NOUVEAUX ÉVÉNEMENTS : Fichiers joints
+    socket.on('file_uploaded', async (data: { messageId: string; file: any; workspaceId: string; roomId?: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        console.log('📎 File uploaded event received:', data);
+
+        // Émettre le fichier à tous les utilisateurs de la salle
+        const eventData = {
+          messageId: data.messageId,
+          file: data.file,
+          userId: user.id,
+          username: user.username,
+          timestamp: new Date()
+        };
+
+        if (data.roomId) {
+          this.io.to(`chat_room:${data.roomId}`).emit('file_added', eventData);
+        } else {
+          this.io.to(`workspace:${data.workspaceId}`).emit('file_added', eventData);
+        }
+
+      } catch (error) {
+        console.error('❌ Error handling file_uploaded:', error);
+      }
+    });
+
+    socket.on('file_deleted', async (data: { fileId: string; messageId: string; workspaceId: string; roomId?: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        console.log('🗑️ File deleted event received:', data);
+
+        // Émettre la suppression de fichier à tous les utilisateurs de la salle
+        const eventData = {
+          fileId: data.fileId,
+          messageId: data.messageId,
+          userId: user.id,
+          username: user.username,
+          timestamp: new Date()
+        };
+
+        if (data.roomId) {
+          this.io.to(`chat_room:${data.roomId}`).emit('file_deleted', eventData);
+        } else {
+          this.io.to(`workspace:${data.workspaceId}`).emit('file_deleted', eventData);
+        }
+
+      } catch (error) {
+        console.error('❌ Error handling file_deleted:', error);
+      }
+    });
+
+    // ✅ NOUVEAUX ÉVÉNEMENTS : Statuts utilisateur
+    socket.on('status_update', async (data: { status: string; customStatus?: string; workspaceId: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        console.log('🔄 Status update event received:', data);
+
+        // Mettre à jour le statut local
+        user.status = data.status as 'online' | 'away' | 'focus';
+
+        // Émettre la mise à jour de statut à tous les utilisateurs du workspace
+        const eventData = {
+          userId: user.id,
+          username: user.username,
+          status: data.status,
+          customStatus: data.customStatus,
+          timestamp: new Date()
+        };
+
+        this.io.to(`workspace:${data.workspaceId}`).emit('user_status_changed', eventData);
+
+      } catch (error) {
+        console.error('❌ Error handling status_update:', error);
+      }
+    });
+
+    socket.on('activity_update', async (data: { workspaceId: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        console.log('📱 Activity update event received:', data);
+
+        // Mettre à jour l'activité locale
+        user.lastActivity = new Date();
+
+        // Émettre la mise à jour d'activité à tous les utilisateurs du workspace
+        const eventData = {
+          userId: user.id,
+          username: user.username,
+          lastActivity: user.lastActivity,
+          timestamp: new Date()
+        };
+
+        this.io.to(`workspace:${data.workspaceId}`).emit('user_activity_updated', eventData);
+
+      } catch (error) {
+        console.error('❌ Error handling activity_update:', error);
+      }
+    });
+  }
+
+  private handleWorkspaceEvents(socket: Socket) {
+    // Rejoindre un workspace
+    socket.on('join_workspace', async (data: { workspaceId: string }) => {
+      try {
+        const user = this.connectedUsers.get(socket.id);
+        if (!user) return;
+
+        // Vérifier l'accès au workspace
+        const member = await workspaceService.getWorkspaceMember(data.workspaceId, user.id);
+        if (!member) {
+          socket.emit('error', { message: 'Access denied to workspace' });
+          return;
+        }
+
+        // Rejoindre la salle workspace
+        socket.join(`workspace:${data.workspaceId}`);
+        user.workspaceId = data.workspaceId;
+
+        // Ajouter à la liste des utilisateurs du workspace
+        if (!this.workspaceRooms.has(data.workspaceId)) {
+          this.workspaceRooms.set(data.workspaceId, new Set());
+        }
+        this.workspaceRooms.get(data.workspaceId)!.add(socket.id);
+
+        // Notifier les autres utilisateurs
+        socket.to(`workspace:${data.workspaceId}`).emit('user_joined_workspace', {
+          userId: user.id,
+          username: user.username,
+          timestamp: new Date()
+        });
+
+        // Envoyer la liste des utilisateurs connectés du workspace
+        this.broadcastWorkspaceUserList(data.workspaceId);
+
+      } catch (error) {
+        socket.emit('error', { message: 'Failed to join workspace' });
+      }
+    });
+
+    // Quitter un workspace
+    socket.on('leave_workspace', (data: { workspaceId: string }) => {
+      this.leaveWorkspace(socket.id, data.workspaceId);
+    });
+  }
+
+  private handleTypingEvents(socket: Socket) {
+    // Indicateur de frappe
+    socket.on('typing_start', (data: { workspaceId: string; roomId?: string }) => {
+      const user = this.connectedUsers.get(socket.id);
+      if (!user) return;
+
+      const typingData: TypingIndicator = {
+        userId: user.id,
+        username: user.username,
+        workspaceId: data.workspaceId,
+        roomId: data.roomId,
+        isTyping: true
+      };
+
+      if (data.roomId) {
+        socket.to(`chat_room:${data.roomId}`).emit('user_typing', typingData);
+      } else {
+        socket.to(`workspace:${data.workspaceId}`).emit('user_typing', typingData);
+      }
+    });
+
+    socket.on('typing_stop', (data: { workspaceId: string; roomId?: string }) => {
+      const user = this.connectedUsers.get(socket.id);
+      if (!user) return;
+
+      const typingData: TypingIndicator = {
+        userId: user.id,
+        username: user.username,
+        workspaceId: data.workspaceId,
+        roomId: data.roomId,
+        isTyping: false
+      };
+
+      if (data.roomId) {
+        socket.to(`chat_room:${data.roomId}`).emit('user_typing', typingData);
+      } else {
+        socket.to(`workspace:${data.workspaceId}`).emit('user_typing', typingData);
+      }
+    });
+  }
+
+  private async handleMentions(message: any, workspaceId: string, roomId?: string) {
+    const mentions = message.content.match(/@(\w+)/g);
+    if (!mentions) return;
+
+    try {
+      // Récupérer les membres du workspace avec leurs informations utilisateur
+      const members = await workspaceService.getWorkspaceMembers(workspaceId);
+      
+      for (const mention of mentions) {
+        const username = mention.substring(1);
+        
+        // Trouver l'utilisateur par username dans les utilisateurs connectés
+        const mentionedUser = Array.from(this.connectedUsers.values()).find(u => u.username === username);
+        
+        if (mentionedUser) {
+          // Émettre la mention
+          this.io.to(mentionedUser.id).emit('mention', {
+            messageId: message.id,
+            content: message.content,
+            mentionedBy: message.user_id,
+            workspaceId,
+            roomId,
+            timestamp: new Date()
+          });
+        }
+      }
+    } catch (error) {
+      console.error('Failed to handle mentions:', error);
+    }
+  }
+
+  private leaveWorkspace(socketId: string, workspaceId: string) {
+    const user = this.connectedUsers.get(socketId);
+    if (!user) return;
+
+    // Retirer de la salle workspace
+    this.io.sockets.sockets.get(socketId)?.leave(`workspace:${workspaceId}`);
+    user.workspaceId = undefined;
+
+    // Retirer de la liste des utilisateurs du workspace
+    const workspaceUsers = this.workspaceRooms.get(workspaceId);
+    if (workspaceUsers) {
+      workspaceUsers.delete(socketId);
+      if (workspaceUsers.size === 0) {
+        this.workspaceRooms.delete(workspaceId);
+      }
+    }
+
+    // Notifier les autres utilisateurs
+    this.io.to(`workspace:${workspaceId}`).emit('user_left_workspace', {
+      userId: user.id,
+      username: user.username,
+      timestamp: new Date()
+    });
+
+    this.broadcastWorkspaceUserList(workspaceId);
+  }
+
+  private leaveChatRoom(socketId: string, roomId: string) {
+    const user = this.connectedUsers.get(socketId);
+    if (!user) return;
+
+    // Retirer de la salle de chat
+    this.io.sockets.sockets.get(socketId)?.leave(`chat_room:${roomId}`);
+    user.roomId = undefined;
+
+    // Notifier les autres utilisateurs
+    this.io.to(`chat_room:${roomId}`).emit('user_left_room', {
+      userId: user.id,
+      username: user.username,
+      timestamp: new Date()
+    });
+  }
+
+  private broadcastUserList() {
+    const users = Array.from(this.connectedUsers.values()).map(user => ({
+      id: user.id,
+      username: user.username,
+      status: user.status,
+      lastActivity: user.lastActivity
+    }));
+
+    this.io.emit('users_list', { users, timestamp: new Date() });
+  }
+
+  private broadcastWorkspaceUserList(workspaceId: string) {
+    const workspaceUsers = this.workspaceRooms.get(workspaceId);
+    if (!workspaceUsers) return;
+
+    const users = Array.from(workspaceUsers)
+      .map(socketId => this.connectedUsers.get(socketId))
+      .filter(Boolean)
+      .map(user => ({
+        id: user!.id,
+        username: user!.username,
+        status: user!.status,
+        lastActivity: user!.lastActivity
+      }));
+
+    this.io.to(`workspace:${workspaceId}`).emit('workspace_users_list', {
+      users,
+      timestamp: new Date()
+    });
+  }
+
+  // Méthodes publiques pour émettre des événements depuis d'autres services
+  public emitToWorkspace(workspaceId: string, event: string, data: any) {
+    this.io.to(`workspace:${workspaceId}`).emit(event, data);
+  }
+
+  public emitToChatRoom(roomId: string, event: string, data: any) {
+    this.io.to(`chat_room:${roomId}`).emit(event, data);
+  }
+
+  public emitToUser(userId: string, event: string, data: any) {
+    for (const [socketId, user] of this.connectedUsers.entries()) {
+      if (user.id === userId) {
+        this.io.to(socketId).emit(event, data);
+        break;
+      }
+    }
+  }
+
+  public getConnectedUsersCount(): number {
+    return this.connectedUsers.size;
+  }
+
+  public getWorkspaceUsersCount(workspaceId: string): number {
+    return this.workspaceRooms.get(workspaceId)?.size || 0;
+  }
+
+  // Gestion des événements de notifications
+  private handleNotificationEvents(socket: Socket) {
+    // Écouter les demandes de notifications
+    socket.on('request_notifications', async (data) => {
+      try {
+        const { userId, workspaceId } = data;
+        const notifications = await notificationService.getUserNotifications(userId, {
+          workspaceId,
+          unreadOnly: true,
+          limit: 10
+        });
+        
+        socket.emit('notifications_update', {
+          notifications,
+          timestamp: new Date()
+        });
+      } catch (error) {
+        console.error('Error fetching notifications:', error);
+        socket.emit('notification_error', {
+          error: 'Failed to fetch notifications',
+          timestamp: new Date()
+        });
+      }
+    });
+
+    // Marquer une notification comme lue
+    socket.on('mark_notification_read', async (data) => {
+      try {
+        const { notificationId, userId } = data;
+        const success = await notificationService.markAsRead(notificationId, userId);
+        
+        if (success) {
+          socket.emit('notification_marked_read', {
+            notificationId,
+            timestamp: new Date()
+          });
+        }
+      } catch (error) {
+        console.error('Error marking notification as read:', error);
+        socket.emit('notification_error', {
+          error: 'Failed to mark notification as read',
+          timestamp: new Date()
+        });
+      }
+    });
+
+    // Mettre à jour les préférences de notification
+    socket.on('update_notification_preferences', async (data) => {
+      try {
+        const { userId, preferences } = data;
+        const updatedPreferences = await notificationService.updateNotificationPreferences(userId, preferences);
+        
+        socket.emit('preferences_updated', {
+          preferences: updatedPreferences,
+          timestamp: new Date()
+        });
+      } catch (error) {
+        console.error('Error updating notification preferences:', error);
+        socket.emit('notification_error', {
+          error: 'Failed to update preferences',
+          timestamp: new Date()
+        });
+      }
+    });
+  }
+
+  // Gestion des événements de base (sans authentification)
+  private handleBasicEvents(socket: Socket) {
+    // Événements de base comme ping/pong
+    socket.on('ping', () => {
+      socket.emit('pong');
+    });
+
+    socket.on('disconnect', (reason) => {
+      console.log(`🔌 WebSocket disconnected: ${socket.id}, reason: ${reason}`);
+    });
+  }
+
+  // Gestion des événements de documents
+  private handleDocumentEvents(socket: Socket) {
+    // Rejoindre la salle d'un document pour la collaboration
+    socket.on('join_document', async (data) => {
+      try {
+        const { documentId, workspaceId } = data;
+        const userId = socket.data.user.id;
+        
+        // Vérifier l'accès au document
+        const hasAccess = await this.checkDocumentAccess(documentId, userId);
+        if (!hasAccess) {
+          socket.emit('document_access_denied', {
+            documentId,
+            error: 'Access denied to document',
+            timestamp: new Date()
+          });
+          return;
+        }
+
+        // Rejoindre la salle du document
+        socket.join(`document:${documentId}`);
+        socket.join(`workspace:${workspaceId}`);
+        
+        // Notifier les autres utilisateurs
+        socket.to(`document:${documentId}`).emit('user_joined_document', {
+          userId,
+          username: socket.data.user.username,
+          timestamp: new Date()
+        });
+
+        console.log(`User ${socket.data.user.username} joined document ${documentId}`);
+      } catch (error) {
+        console.error('Error joining document:', error);
+        socket.emit('document_error', {
+          error: 'Failed to join document',
+          timestamp: new Date()
+        });
+      }
+    });
+
+    // Quitter la salle d'un document
+    socket.on('leave_document', (data) => {
+      const { documentId, workspaceId } = data;
+      const userId = socket.data.user.id;
+      
+      socket.leave(`document:${documentId}`);
+      socket.leave(`workspace:${workspaceId}`);
+      
+      // Notifier les autres utilisateurs
+      socket.to(`document:${documentId}`).emit('user_left_document', {
+        userId,
+        username: socket.data.user.username,
+        timestamp: new Date()
+      });
+
+      console.log(`User ${socket.data.user.username} left document ${documentId}`);
+    });
+
+    // Indicateur de frappe dans un document
+    socket.on('document_typing', (data) => {
+      const { documentId, isTyping } = data;
+      const userId = socket.data.user.id;
+      
+      socket.to(`document:${documentId}`).emit('document_user_typing', {
+        userId,
+        username: socket.data.user.username,
+        isTyping,
+        timestamp: new Date()
+      });
+    });
+
+    // Cursor position dans un document
+    socket.on('document_cursor', (data) => {
+      const { documentId, position, selection } = data;
+      const userId = socket.data.user.id;
+      
+      socket.to(`document:${documentId}`).emit('document_cursor_update', {
+        userId,
+        username: socket.data.user.username,
+        position,
+        selection,
+        timestamp: new Date()
+      });
+    });
+  }
+
+  // Vérifier l'accès à un document
+  private async checkDocumentAccess(documentId: string, userId: string): Promise<boolean> {
+    try {
+      // Import dynamique pour éviter les dépendances circulaires
+      const { default: documentService } = await import('./documentService');
+      return await documentService.checkDocumentAccess(documentId, userId);
+    } catch (error) {
+      console.error('Error checking document access:', error);
+      return false;
+    }
+  }
+
+  // Méthode pour envoyer des notifications en temps réel
+  public sendNotificationToUser(userId: string, notification: any) {
+    this.emitToUser(userId, 'new_notification', {
+      notification,
+      timestamp: new Date()
+    });
+  }
+
+  public sendNotificationToWorkspace(workspaceId: string, notification: any) {
+    this.emitToWorkspace(workspaceId, 'workspace_notification', {
+      notification,
+      timestamp: new Date()
+    });
+  }
+
+  // Get the Socket.IO server instance
+  public getIO(): SocketIOServer {
+    return this.io;
+  }
+}
+
+export default WebSocketService;

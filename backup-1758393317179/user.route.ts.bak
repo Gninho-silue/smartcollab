@@ -1,0 +1,21 @@
+import { Router } from 'express';
+import { UserController } from '../controllers/user.controller';
+import { authenticateToken } from '../middlewares/auth';
+import { validateRequest } from '../middlewares/validation';
+import { userSchemas } from '../validators/schemas';
+
+const router = Router();
+
+// Récupérer un utilisateur par email
+    router.get('/by-email/:email', authenticateToken, UserController.getUserByEmail);
+
+// Récupérer un utilisateur par ID
+router.get('/:userId', authenticateToken, UserController.getUserById);
+
+// Mettre à jour le profil utilisateur
+router.put('/profile', authenticateToken, validateRequest(userSchemas.updateProfile), UserController.updateProfile);
+
+// Récupérer les préférences utilisateur
+router.get('/preferences', authenticateToken, UserController.getUserPreferences);
+
+export default router;

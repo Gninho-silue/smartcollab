@@ -1,0 +1,121 @@
+import { Router } from 'express';
+import { TaskController } from '../controllers/task.controller';
+import { authenticateToken } from '../middlewares/auth';
+import { requireWorkspaceRead, requireWorkspaceWrite } from '../middlewares/permissions';
+import { validateRequest, validateParams } from '../middlewares/validation';
+import { taskSchemas } from '../validators/schemas';
+
+const router = Router();
+
+// Toutes les routes tâches nécessitent une authentification
+router.use(authenticateToken);
+
+// Routes de base des tâches
+router.post('/', 
+  validateRequest(taskSchemas.create),
+  TaskController.createTask
+);
+
+// Récupérer les tâches de l'utilisateur connecté
+router.get('/user', TaskController.getUserTasks);
+
+// 🚀 NOUVELLES ROUTES AVEC PAGINATION
+// Récupérer les tâches de l'utilisateur avec pagination
+router.get('/user/paginated', TaskController.getUserTasksPaginated);
+
+// Routes avec permissions spécifiques
+router.get('/workspace/:workspaceId', 
+  requireWorkspaceRead, 
+  validateParams(taskSchemas.getByWorkspace), 
+  TaskController.getWorkspaceTasks
+);
+
+// Récupérer les tâches d'un workspace avec pagination
+router.get('/workspace/:workspaceId/paginated', 
+  requireWorkspaceRead, 
+  validateParams(taskSchemas.getByWorkspace), 
+  TaskController.getWorkspaceTasksPaginated
+);
+
+router.get('/workspace/:workspaceId/stats', 
+  requireWorkspaceRead, 
+  validateParams(taskSchemas.getByWorkspace), 
+  TaskController.getTaskStats
+);
+
+router.get('/workspace/:workspaceId/search', 
+  requireWorkspaceRead, 
+  validateParams(taskSchemas.getByWorkspace), 
+  TaskController.searchTasks
+);
+
+router.get('/:taskId', 
+  validateParams(taskSchemas.getById), 
+  TaskController.getTaskById
+);
+
+router.put('/:taskId', 
+  requireWorkspaceWrite,
+  validateRequest(taskSchemas.update), 
+  validateParams(taskSchemas.getById), 
+  TaskController.updateTask
+);
+
+router.delete('/:taskId', 
+  validateParams(taskSchemas.getById), 
+  TaskController.deleteTask
+);
+
+// Routes spécialisées
+router.patch('/:taskId/status', 
+  requireWorkspaceWrite,
+  validateRequest(taskSchemas.changeStatus), 
+  validateParams(taskSchemas.getById), 
+  TaskController.changeTaskStatus
+);
+
+router.patch('/:taskId/assign', 
+  requireWorkspaceWrite,
+  validateRequest(taskSchemas.assign), 
+  validateParams(taskSchemas.getById), 
+  TaskController.assignTask
+);
+
+// 🚀 NOUVELLES ROUTES AVANCÉES
+
+// 📊 Analytics des tâches
+router.get('/workspace/:workspaceId/analytics', 
+  requireWorkspaceRead,
+  validateParams(taskSchemas.getByWorkspace),
+  TaskController.getTaskAnalytics
+);
+
+// 🎯 Suggestions intelligentes
+router.get('/workspace/:workspaceId/suggestions/:userId',
+  requireWorkspaceRead,
+  validateParams(taskSchemas.getByWorkspace),
+  TaskController.getTaskSuggestions
+);
+
+// 📅 Deadlines et rappels
+router.get('/workspace/:workspaceId/deadlines',
+  requireWorkspaceRead,
+  validateParams(taskSchemas.getByWorkspace),
+  TaskController.getUpcomingDeadlines
+);
+
+// 🔄 Progression avancée
+router.patch('/:taskId/progress',
+  requireWorkspaceWrite,
+  validateParams(taskSchemas.getById),
+  TaskController.updateTaskProgress
+);
+
+// 🏷️ Tags populaires
+router.get('/workspace/:workspaceId/tags',
+  requireWorkspaceRead,
+  validateParams(taskSchemas.getByWorkspace),
+  TaskController.getPopularTags
+);
+
+export default router;

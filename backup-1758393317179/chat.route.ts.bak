@@ -1,0 +1,29 @@
+import { Router } from 'express';
+import { ChatController } from '../controllers/chat.controller';
+import { authenticateToken } from '../middlewares/auth';
+
+const router = Router();
+
+// Toutes les routes nécessitent une authentification
+router.use(authenticateToken);
+
+// Routes pour les salles de chat
+router.post('/rooms', ChatController.createChatRoom);
+router.get('/workspaces/:workspaceId/rooms', ChatController.getWorkspaceChatRooms);
+router.post('/rooms/:roomId/join', ChatController.joinChatRoom);
+router.post('/rooms/:roomId/leave', ChatController.leaveChatRoom);
+router.put('/rooms/:roomId', ChatController.updateChatRoom);
+router.delete('/rooms/:roomId', ChatController.deleteChatRoom);
+router.get('/rooms/:roomId/members', ChatController.getChatRoomMembers);
+
+// Routes pour les messages de chat
+router.post('/rooms/:roomId/messages', ChatController.sendMessage);
+router.get('/rooms/:roomId/messages', ChatController.getRoomMessages);
+router.put('/messages/:messageId', ChatController.editMessage);
+router.delete('/messages/:messageId', ChatController.deleteMessage);
+
+// 🚀 NOUVELLE ROUTE AVEC PAGINATION
+// Récupérer les messages d'une salle avec pagination
+router.get('/rooms/:roomId/messages/paginated', ChatController.getRoomMessagesPaginated);
+
+export default router;

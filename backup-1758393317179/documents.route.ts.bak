@@ -1,0 +1,68 @@
+import { Router } from 'express';
+import { DocumentController } from '../controllers/document.controller';
+import { authenticateToken } from '../middlewares/auth';
+import { requireWorkspaceRead, requireWorkspaceWrite } from '../middlewares/permissions';
+import { validateRequest, validateParams } from '../middlewares/validation';
+import { documentSchemas } from '../validators/schemas';
+
+const router = Router();
+
+// Toutes les routes documents nécessitent une authentification
+router.use(authenticateToken);
+
+// Routes de base des documents
+router.post('/', 
+  validateRequest(documentSchemas.create),
+  DocumentController.createDocument
+);
+
+// Routes avec permissions spécifiques
+router.get('/workspace/:workspaceId', 
+  requireWorkspaceRead, 
+  validateParams(documentSchemas.getByWorkspace), 
+  DocumentController.getWorkspaceDocuments
+);
+
+// 🚀 NOUVELLE ROUTE AVEC PAGINATION
+// Récupérer les documents d'un workspace avec pagination
+router.get('/workspace/:workspaceId/paginated', 
+  requireWorkspaceRead, 
+  validateParams(documentSchemas.getByWorkspace), 
+  DocumentController.getWorkspaceDocumentsPaginated
+);
+
+router.get('/:documentId', 
+  validateParams(documentSchemas.getById), 
+  DocumentController.getDocumentById
+);
+
+router.put('/:documentId', 
+  // ✅ Pas besoin de requireWorkspaceWrite pour l'update des documents
+  // Les permissions sont vérifiées dans le contrôleur via checkDocumentAccess
+  validateRequest(documentSchemas.update), 
+  validateParams(documentSchemas.getById), 
+  DocumentController.updateDocument
+);
+
+router.delete('/:documentId', 
+  // ✅ Pas besoin de requireWorkspaceWrite pour la suppression des documents
+  // Les permissions sont vérifiées dans le contrôleur via checkDocumentAccess
+  validateParams(documentSchemas.getById), 
+  DocumentController.deleteDocument
+);
+
+// Routes pour les opérations OT
+router.post('/:documentId/operations', 
+  // ✅ Pas besoin de requireWorkspaceWrite pour les opérations des documents
+  // Les permissions sont vérifiées dans le contrôleur via checkDocumentAccess
+  validateRequest(documentSchemas.operation), 
+  validateParams(documentSchemas.getById), 
+  DocumentController.applyOperation
+);
+
+router.get('/:documentId/operations', 
+  validateParams(documentSchemas.getById), 
+  DocumentController.getDocumentOperations
+);
+
+export default router;

@@ -1,0 +1,120 @@
+import express from 'express';
+import { createServer } from 'http';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import createPrometheusMiddleware from 'express-prometheus-middleware';
+
+// Configuration et services
+import { appConfig, validateConfig } from './config/app';
+import { initializeDatabase, closeDatabase } from './config/database';
+import WebSocketService from './services/websocketService';
+
+// Routes
+import apiRoutes from './routes';
+
+// Middlewares
+import { errorHandler } from './middlewares/validation';
+
+// Validation de la configuration
+validateConfig();
+
+const app = express();
+const server = createServer(app);
+
+// Initialisation du service WebSocket
+let websocketService: WebSocketService;
+
+// Security middlewares
+import { securityMiddleware, corsConfig } from './middlewares/security';
+
+// Apply all security middlewares
+app.use(securityMiddleware);
+
+// CORS
+app.use(cors(corsConfig));
+
+// Parsing des requêtes
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Métriques Prometheus
+if (appConfig.metrics.enabled) {
+  const prometheusMetrics = createPrometheusMiddleware({
+    metricsPath: appConfig.metrics.path,
+    collectDefaultMetrics: appConfig.metrics.collectDefaultMetrics,
+    requestDurationBuckets: [0.1, 0.5, 1, 1.5, 2, 3, 5, 10],
+  });
+  
+  app.use(prometheusMetrics);
+}
+
+// Routes de l'API
+app.use('/api', apiRoutes);
+
+// Middleware de gestion d'erreurs global
+app.use(errorHandler);
+
+// Initialisation du service WebSocket après la création du serveur HTTP
+websocketService = new WebSocketService(server);
+
+// Make WebSocket service available globally for controllers
+declare global {
+  var websocketService: WebSocketService;
+}
+global.websocketService = websocketService;
+
+// Gestion de l'arrêt gracieux
+process.on('SIGTERM', async () => {
+  console.log('🛑 SIGTERM received, shutting down gracefully...');
+  
+  try {
+    await closeDatabase();
+    server.close(() => {
+      console.log('✅ Server closed');
+      process.exit(0);
+    });
+  } catch (error) {
+    console.error('Error during shutdown:', error);
+    process.exit(1);
+  }
+});
+
+process.on('SIGINT', async () => {
+  console.log('🛑 SIGINT received, shutting down gracefully...');
+  
+  try {
+    await closeDatabase();
+    server.close(() => {
+      console.log('✅ Server closed');
+      process.exit(0);
+    });
+  } catch (error) {
+    console.error('Error during shutdown:', error);
+    process.exit(1);
+  }
+});
+
+// Initialisation et démarrage
+async function startServer() {
+  try {
+    // Initialiser la base de données
+    await initializeDatabase();
+    console.log('✅ Database initialized');
+
+    // Démarrer le serveur
+    server.listen(appConfig.server.port, () => {
+      console.log(`🚀 Server running on http://${appConfig.server.host}:${appConfig.server.port}`);
+      console.log(`📊 Environment: ${appConfig.server.environment}`);
+      console.log(`🔌 WebSocket server ready`);
+      console.log(`📈 Metrics: ${appConfig.metrics.enabled ? 'enabled' : 'disabled'}`);
+    });
+
+  } catch (error) {
+    console.error('❌ Failed to start server:', error);
+    process.exit(1);
+  }
+}
+
+// Démarrer le serveur
+startServer();

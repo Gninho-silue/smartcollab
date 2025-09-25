@@ -1,0 +1,172 @@
+import { Request, Response } from 'express';
+import { AuthenticatedRequest } from '../types';
+import userService from '../services/userService';
+
+export class UserController {
+  // Récupérer un utilisateur par email
+  static async getUserByEmail(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { email } = req.params;
+      
+      if (!email) {
+        res.status(400).json({
+          success: false,
+          error: 'Email is required',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const user = await userService.getUserByEmail(email);
+      
+      if (!user) {
+        res.status(404).json({
+          success: false,
+          error: 'User not found',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Ne pas exposer le mot de passe
+      const { password, ...userWithoutPassword } = user;
+
+      res.json({
+        success: true,
+        data: { user: userWithoutPassword },
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Get user by email error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get user',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Récupérer un utilisateur par ID
+  static async getUserById(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { userId } = req.params;
+      
+      if (!userId) {
+        res.status(400).json({
+          success: false,
+          error: 'User ID is required',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const user = await userService.getUserById(userId);
+      
+      if (!user) {
+        res.status(404).json({
+          success: false,
+          error: 'User not found',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Ne pas exposer le mot de passe
+      const { password, ...userWithoutPassword } = user;
+
+      res.json({
+        success: true,
+        data: { user: userWithoutPassword },
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Get user by ID error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get user',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Mettre à jour le profil utilisateur
+  static async updateProfile(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const updates = req.body;
+      const updatedUser = await userService.updateUser(req.user.id, updates);
+
+      // Ne pas exposer le mot de passe
+      const { password, ...userWithoutPassword } = updatedUser;
+
+      res.json({
+        success: true,
+        data: { user: userWithoutPassword },
+        message: 'Profile updated successfully',
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Update profile error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to update profile',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Récupérer les préférences utilisateur
+  static async getUserPreferences(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const preferences = await userService.getUserPreferences(req.user.id);
+
+      res.json({
+        success: true,
+        data: { preferences },
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Get user preferences error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get user preferences',
+        timestamp: new Date()
+      });
+    }
+  }
+}

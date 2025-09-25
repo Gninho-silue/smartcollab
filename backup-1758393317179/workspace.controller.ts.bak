@@ -1,0 +1,503 @@
+import { Request, Response } from 'express';
+import { AuthenticatedRequest } from '../types';
+import workspaceService from '../services/workspaceService';
+import { extractPaginationParams } from '../utils/pagination';
+
+export class WorkspaceController {
+  // Créer un nouveau workspace
+  static async createWorkspace(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { name, description, settings } = req.body;
+
+      if (!name) {
+        res.status(400).json({
+          success: false,
+          error: 'Workspace name is required',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const workspace = await workspaceService.createWorkspace({
+        name,
+        description,
+        owner_id: req.user.id,
+        settings
+      });
+
+      res.status(201).json({
+        success: true,
+        data: { workspace },
+        message: 'Workspace created successfully',
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Create workspace error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to create workspace',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Récupérer un workspace par ID
+  static async getWorkspaceById(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId } = req.params;
+
+      // Vérifier que l'utilisateur est membre du workspace
+      const member = await workspaceService.getWorkspaceMember(workspaceId, req.user.id);
+      if (!member) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to workspace',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const workspace = await workspaceService.getWorkspaceById(workspaceId);
+      
+      if (!workspace) {
+        res.status(404).json({
+          success: false,
+          error: 'Workspace not found',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        data: { workspace },
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Get workspace error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get workspace',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Récupérer tous les workspaces de l'utilisateur
+  static async getUserWorkspaces(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const workspaces = await workspaceService.getUserWorkspaces(req.user.id);
+
+      res.json({
+        success: true,
+        data: { workspaces },
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Get user workspaces error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get user workspaces',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Mettre à jour un workspace
+  static async updateWorkspace(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId } = req.params;
+      const updates = req.body;
+
+      const workspace = await workspaceService.updateWorkspace(workspaceId, req.user.id, updates);
+
+      res.json({
+        success: true,
+        data: { workspace },
+        message: 'Workspace updated successfully',
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Update workspace error:', error);
+      
+      if (error.message === 'Insufficient permissions to update workspace') {
+        res.status(403).json({
+          success: false,
+          error: error.message,
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      res.status(500).json({
+        success: false,
+        error: 'Failed to update workspace',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Supprimer un workspace
+  static async deleteWorkspace(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId } = req.params;
+
+      await workspaceService.deleteWorkspace(workspaceId, req.user.id);
+
+      res.json({
+        success: true,
+        message: 'Workspace deleted successfully',
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Delete workspace error:', error);
+      
+      if (error.message === 'Only workspace owner can delete workspace') {
+        res.status(403).json({
+          success: false,
+          error: error.message,
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      res.status(500).json({
+        success: false,
+        error: 'Failed to delete workspace',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Ajouter un membre au workspace
+  static async addMember(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId } = req.params;
+      const { userId, role = 'member' } = req.body;
+
+      if (!userId) {
+        res.status(400).json({
+          success: false,
+          error: 'User ID is required',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      await workspaceService.addMember(workspaceId, userId, req.user.id, role);
+
+      res.json({
+        success: true,
+        message: 'Member added successfully',
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Add member error:', error);
+      
+      if (error.message === 'Insufficient permissions to invite members') {
+        res.status(403).json({
+          success: false,
+          error: error.message,
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      res.status(500).json({
+        success: false,
+        error: 'Failed to add member',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Supprimer un membre du workspace
+  static async removeMember(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId, userId } = req.params;
+
+      await workspaceService.removeMember(workspaceId, userId, req.user.id);
+
+      res.json({
+        success: true,
+        message: 'Member removed successfully',
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Remove member error:', error);
+      
+      if (error.message.includes('Insufficient permissions')) {
+        res.status(403).json({
+          success: false,
+          error: error.message,
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      res.status(500).json({
+        success: false,
+        error: 'Failed to remove member',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Mettre à jour le rôle d'un membre
+  static async updateMemberRole(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      console.log('🔍 Debug: updateMemberRole appelé avec:', {
+        params: req.params,
+        body: req.body,
+        user: req.user?.id
+      });
+
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId, userId } = req.params;
+      const { role } = req.body;
+
+      console.log('🔍 Debug: Données extraites:', { workspaceId, userId, role });
+
+      if (!role) {
+        console.log('🔍 Debug: Role manquant dans le body');
+        res.status(400).json({
+          success: false,
+          error: 'Role is required',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      await workspaceService.updateMemberRole(workspaceId, userId, role, req.user.id);
+
+      res.json({
+        success: true,
+        message: 'Member role updated successfully',
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Update member role error:', error);
+      
+      if (error.message === 'Insufficient permissions to update member roles') {
+        res.status(403).json({
+          success: false,
+          error: error.message,
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      res.status(500).json({
+        success: false,
+        error: 'Failed to update member role',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Récupérer tous les membres d'un workspace
+  static async getWorkspaceMembers(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId } = req.params;
+
+      // Vérifier que l'utilisateur est membre du workspace
+      const member = await workspaceService.getWorkspaceMember(workspaceId, req.user.id);
+      if (!member) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to workspace',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const members = await workspaceService.getWorkspaceMembers(workspaceId);
+
+      res.json({
+        success: true,
+        data: { members },
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Get workspace members error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get workspace members',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Obtenir les tâches d'un workspace
+  static async getWorkspaceTasks(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { workspaceId } = req.params;
+
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Vérifier l'accès au workspace
+      const member = await workspaceService.getWorkspaceMember(workspaceId, req.user.id);
+      if (!member) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to workspace',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Importer taskService ici pour éviter les dépendances circulaires
+      const taskService = (await import('../services/taskService')).default;
+      
+      const tasks = await taskService.getWorkspaceTasks(workspaceId);
+      
+      res.json({
+        success: true,
+        data: tasks,
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Get workspace tasks error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get workspace tasks',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // 🚀 NOUVELLES MÉTHODES AVEC PAGINATION
+
+  // Récupérer les workspaces de l'utilisateur avec pagination
+  static async getUserWorkspacesPaginated(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { role, privacy, search, created_from, created_to, updated_from, updated_to } = req.query;
+
+      // Extraire les paramètres de pagination
+      const paginationParams = extractPaginationParams(req);
+
+      // Construire le filtre
+      const filter = {
+        role: role as string,
+        privacy: privacy as string,
+        search: search as string,
+        created_from: created_from ? new Date(created_from as string) : undefined,
+        created_to: created_to ? new Date(created_to as string) : undefined,
+        updated_from: updated_from ? new Date(updated_from as string) : undefined,
+        updated_to: updated_to ? new Date(updated_to as string) : undefined
+      };
+
+      const result = await workspaceService.getUserWorkspacesPaginated(req.user.id, paginationParams, filter);
+
+      res.json({
+        success: true,
+        data: result.data,
+        pagination: result.pagination,
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Get user workspaces paginated error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get user workspaces',
+        timestamp: new Date()
+      });
+    }
+  }
+}

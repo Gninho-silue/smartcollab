@@ -1,0 +1,103 @@
+import { Pool } from 'pg';
+import { redisClient } from '../config/database';
+
+const pgPool = new Pool({
+  connectionString: process.env.DATABASE_URL
+});
+
+class UserService {
+  // Récupérer un utilisateur par email
+  async getUserByEmail(email: string): Promise<any> {
+    const client = await pgPool.connect();
+    try {
+      const result = await client.query(
+        'SELECT * FROM users WHERE email = $1',
+        [email]
+      );
+      
+      return result.rows[0] || null;
+    } finally {
+      client.release();
+    }
+  }
+
+  // Récupérer un utilisateur par ID
+  async getUserById(userId: string): Promise<any> {
+    const client = await pgPool.connect();
+    try {
+      const result = await client.query(
+        'SELECT * FROM users WHERE id = $1',
+        [userId]
+      );
+      
+      return result.rows[0] || null;
+    } finally {
+      client.release();
+    }
+  }
+
+  // Mettre à jour un utilisateur
+  async updateUser(userId: string, updates: any): Promise<any> {
+    const client = await pgPool.connect();
+    try {
+      const allowedFields = ['username', 'email', 'avatar_url', 'settings'];
+      const updateFields: string[] = [];
+      const values: any[] = [];
+      let paramCount = 1;
+
+      for (const [field, value] of Object.entries(updates)) {
+        if (allowedFields.includes(field) && value !== undefined) {
+          updateFields.push(`${field} = $${paramCount}`);
+          values.push(value);
+          paramCount++;
+        }
+      }
+
+      if (updateFields.length === 0) {
+        throw new Error('No valid fields to update');
+      }
+
+      values.push(userId);
+      const result = await client.query(
+        `UPDATE users SET ${updateFields.join(', ')}, updated_at = NOW() WHERE id = $${paramCount} RETURNING *`,
+        values
+      );
+
+      return result.rows[0];
+    } finally {
+      client.release();
+    }
+  }
+
+  // Récupérer les préférences utilisateur
+  async getUserPreferences(userId: string): Promise<any> {
+    const client = await pgPool.connect();
+    try {
+      const result = await client.query(
+        'SELECT preferences FROM users WHERE id = $1',
+        [userId]
+      );
+      
+      return result.rows[0]?.preferences || {};
+    } finally {
+      client.release();
+    }
+  }
+
+  // Mettre à jour les préférences utilisateur
+  async updateUserPreferences(userId: string, preferences: any): Promise<any> {
+    const client = await pgPool.connect();
+    try {
+      const result = await client.query(
+        'UPDATE users SET preferences = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+        [JSON.stringify(preferences), userId]
+      );
+
+      return result.rows[0];
+    } finally {
+      client.release();
+    }
+  }
+}
+
+export default new UserService();

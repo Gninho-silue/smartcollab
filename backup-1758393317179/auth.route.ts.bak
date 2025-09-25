@@ -1,0 +1,26 @@
+import { Router } from 'express';
+import { AuthController } from '../controllers/auth.controller';
+import { validateRequest } from '../middlewares/validation';
+import { authSchemas } from '../validators/schemas';
+import { authenticateToken } from '../middlewares/auth';
+
+const router = Router();
+
+// Routes publiques (pas d'auth requise)
+router.post('/register', validateRequest(authSchemas.register), AuthController.register);
+router.post('/login', validateRequest(authSchemas.login), AuthController.login);
+router.post('/verify', AuthController.verifyToken);
+
+// Password reset routes (public)
+router.post('/forgot-password', validateRequest(authSchemas.forgotPassword), AuthController.requestPasswordReset);
+router.post('/reset-password', validateRequest(authSchemas.resetPassword), AuthController.resetPassword);
+router.get('/verify-reset-token/:token', AuthController.verifyResetToken);
+
+// Routes protégées (auth requise)
+router.get('/profile', authenticateToken, AuthController.getProfile);
+router.put('/profile', authenticateToken, AuthController.updateProfile);
+router.post('/change-password', authenticateToken, AuthController.changePassword);
+router.post('/logout', authenticateToken, AuthController.logout);
+router.post('/refresh', authenticateToken, AuthController.refreshToken);
+
+export default router;

@@ -1,0 +1,178 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Local (pour dev)
+  postgres-local:
+    image: postgres:15-alpine
+    container_name: smartcollab-postgres-dev
+    environment:
+      POSTGRES_DB: smartcollab_dev
+      POSTGRES_USER: dev
+      POSTGRES_PASSWORD: devpassword
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --lc-collate=C --lc-ctype=C"
+    volumes:
+      - postgres_data_local:/var/lib/postgresql/data
+      - ./server/database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - smartcollab-dev
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dev -d smartcollab_dev"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # Redis Local (pour dev)
+  redis-local:
+    image: redis:7-alpine
+    container_name: smartcollab-redis-dev
+    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data_local:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - smartcollab-dev
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # Backend Development
+  api-dev:
+    build:
+      context: ./server
+      dockerfile: Dockerfile.dev
+    container_name: smartcollab-api-dev
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      # Utilise les noms de services Docker pour la connexion interne
+      DATABASE_URL: postgresql://dev:devpassword@postgres-local:5432/smartcollab_dev
+      REDIS_URL: redis://redis-local:6379
+      CLIENT_URL: http://localhost:5173
+      HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:-dev_secret_change_in_production_please}
+      LOG_LEVEL: debug
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres-local:
+        condition: service_healthy
+      redis-local:
+        condition: service_healthy
+    volumes:
+      - ./server/src:/app/src:ro
+      - ./server/package.json:/app/package.json:ro
+      - ./server/tsconfig.json:/app/tsconfig.json:ro
+      # Volume pour node_modules (évite les conflits Windows/Linux)
+      - api_node_modules:/app/node_modules
+    networks:
+      - smartcollab-dev
+    restart: unless-stopped
+    # Hot reload pour le dev
+    stdin_open: true
+    tty: true
+
+  # Frontend Development
+  frontend-dev:
+    build:
+      context: ./client
+      dockerfile: Dockerfile.dev
+    container_name: smartcollab-frontend-dev
+    environment:
+      VITE_API_URL: http://localhost:3001/api
+      VITE_SERVER_URL: http://localhost:3001
+      VITE_APP_TITLE: SmartCollab Dev
+      VITE_ENABLE_AI: "true"
+      VITE_ENABLE_CURSOR_TRACKING: "true"
+      # Pour le hot reload Vite
+      CHOKIDAR_USEPOLLING: "true"
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./client/src:/app/src:ro
+      - ./client/public:/app/public:ro
+      - ./client/package.json:/app/package.json:ro
+      - ./client/vite.config.ts:/app/vite.config.ts:ro
+      - ./client/tailwind.config.js:/app/tailwind.config.js:ro
+      - ./client/tsconfig.json:/app/tsconfig.json:ro
+      - ./client/index.html:/app/index.html:ro
+      # Volume pour node_modules
+      - frontend_node_modules:/app/node_modules
+    networks:
+      - smartcollab-dev
+    restart: unless-stopped
+    depends_on:
+      - api-dev
+    # Hot reload pour le dev
+    stdin_open: true
+    tty: true
+
+  # pgAdmin (Interface PostgreSQL) - Optionnel
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: smartcollab-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@smartcollab.dev
+      PGADMIN_DEFAULT_PASSWORD: admin123
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+    ports:
+      - "8080:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    networks:
+      - smartcollab-dev
+    depends_on:
+      postgres-local:
+        condition: service_healthy
+    restart: unless-stopped
+    profiles:
+      - tools  # Démarre seulement avec --profile tools
+
+  # Redis Commander (Interface Redis) - Optionnel
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: smartcollab-redis-ui
+    environment:
+      REDIS_HOSTS: local:redis-local:6379
+      HTTP_USER: admin
+      HTTP_PASSWORD: admin123
+    ports:
+      - "8081:8081"
+    networks:
+      - smartcollab-dev
+    depends_on:
+      redis-local:
+        condition: service_healthy
+    restart: unless-stopped
+    profiles:
+      - tools  # Démarre seulement avec --profile tools
+
+volumes:
+  postgres_data_local:
+    driver: local
+  redis_data_local:
+    driver: local
+  pgadmin_data:
+    driver: local
+  # Volumes pour node_modules (évite les conflits)
+  api_node_modules:
+    driver: local
+  frontend_node_modules:
+    driver: local
+
+networks:
+  smartcollab-dev:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16

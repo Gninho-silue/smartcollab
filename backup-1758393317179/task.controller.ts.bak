@@ -1,0 +1,819 @@
+import { Response } from 'express';
+import { AuthenticatedRequest } from '../types';
+import taskService from '../services/taskService';
+import workspaceService from '../services/workspaceService';
+import { extractPaginationParams } from '../utils/pagination';
+
+export class TaskController {
+  // Créer une nouvelle tâche
+  static async createTask(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { title, description, workspace_id, assigned_to, priority, estimated_time, due_date, tags } = req.body;
+
+      if (!title || !workspace_id) {
+        res.status(400).json({
+          success: false,
+          error: 'Title and workspace_id are required',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Vérifier l'accès au workspace
+      const member = await workspaceService.getWorkspaceMember(workspace_id, req.user.id);
+      if (!member) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to workspace',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const task = await taskService.createTask({
+        title,
+        description,
+        workspace_id,
+        created_by: req.user.id,
+        assigned_to,
+        priority,
+        estimated_time,
+        due_date,
+        tags
+      });
+
+      res.status(201).json({
+        success: true,
+        data: { task },
+        message: 'Task created successfully',
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Create task error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to create task',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Récupérer une tâche par ID
+  static async getTaskById(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { taskId } = req.params;
+
+      // Vérifier l'accès à la tâche
+      const hasAccess = await taskService.checkTaskAccess(taskId, req.user.id);
+      if (!hasAccess) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to task',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const task = await taskService.getTaskById(taskId);
+      
+      if (!task) {
+        res.status(404).json({
+          success: false,
+          error: 'Task not found',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        data: { task },
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Get task error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get task',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Récupérer toutes les tâches d'un workspace
+  static async getWorkspaceTasks(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId } = req.params;
+      const { status, priority, assigned_to, tags, due_date_from, due_date_to, created_by } = req.query;
+
+      // Vérifier l'accès au workspace
+      const member = await workspaceService.getWorkspaceMember(workspaceId, req.user.id);
+      if (!member) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to workspace',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const filter = {
+        status: status ? (Array.isArray(status) ? status.map(s => String(s)) : [String(status)]) : undefined,
+        priority: priority ? (Array.isArray(priority) ? priority.map(p => String(p)) : [String(priority)]) : undefined,
+        assigned_to: assigned_to ? [String(assigned_to)] : undefined,
+        tags: tags ? (Array.isArray(tags) ? tags.map(t => String(t)) : [String(tags)]) : undefined,
+        due_date_from: due_date_from ? new Date(String(due_date_from)) : undefined,
+        due_date_to: due_date_to ? new Date(String(due_date_to)) : undefined,
+        created_by: created_by ? [String(created_by)] : undefined
+      };
+
+      const tasks = await taskService.getWorkspaceTasks(workspaceId, filter);
+
+      res.json({
+        success: true,
+        data: { tasks },
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Get workspace tasks error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get workspace tasks',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Récupérer les tâches de l'utilisateur
+  static async getUserTasks(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId } = req.query;
+
+      const tasks = await taskService.getUserTasks(req.user.id, workspaceId as string);
+
+      res.json({
+        success: true,
+        data: { tasks },
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Get user tasks error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get user tasks',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Mettre à jour une tâche
+  static async updateTask(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { taskId } = req.params;
+      const updates = req.body;
+
+      // Vérifier l'accès à la tâche
+      const hasAccess = await taskService.checkTaskAccess(taskId, req.user.id);
+      if (!hasAccess) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to task',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const task = await taskService.updateTask(taskId, req.user.id, updates);
+
+      res.json({
+        success: true,
+        data: { task },
+        message: 'Task updated successfully',
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Update task error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to update task',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Changer le statut d'une tâche
+  static async changeTaskStatus(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      console.log('🔄 changeTaskStatus called:', { taskId: req.params.taskId, body: req.body, user: req.user?.id });
+      
+      if (!req.user) {
+        console.log('❌ Not authenticated');
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { taskId } = req.params;
+      const { status } = req.body;
+
+      if (!status) {
+        console.log('❌ Status is required');
+        res.status(400).json({
+          success: false,
+          error: 'Status is required',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Vérifier l'accès à la tâche
+      console.log('🔍 Checking task access...');
+      const hasAccess = await taskService.checkTaskAccess(taskId, req.user.id);
+      console.log('🔍 Access result:', hasAccess);
+      
+      if (!hasAccess) {
+        console.log('❌ Access denied to task');
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to task',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const task = await taskService.changeTaskStatus(taskId, req.user.id, status);
+
+      res.json({
+        success: true,
+        data: { task },
+        message: 'Task status changed successfully',
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Change task status error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to change task status',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Assigner une tâche
+  static async assignTask(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { taskId } = req.params;
+      const { assigned_to } = req.body;
+
+      if (!assigned_to) {
+        res.status(400).json({
+          success: false,
+          error: 'assigned_to is required',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Vérifier l'accès à la tâche
+      const hasAccess = await taskService.checkTaskAccess(taskId, req.user.id);
+      if (!hasAccess) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to task',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const task = await taskService.assignTask(taskId, assigned_to, req.user.id);
+
+      res.json({
+        success: true,
+        data: { task },
+        message: 'Task assigned successfully',
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Assign task error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to assign task',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Supprimer une tâche
+  static async deleteTask(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { taskId } = req.params;
+
+      // Vérifier l'accès à la tâche
+      const hasAccess = await taskService.checkTaskAccess(taskId, req.user.id);
+      if (!hasAccess) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to task',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      await taskService.deleteTask(taskId, req.user.id);
+
+      res.json({
+        success: true,
+        message: 'Task deleted successfully',
+        timestamp: new Date()
+      });
+    } catch (error: any) {
+      console.error('Delete task error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to delete task',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Récupérer les statistiques des tâches
+  static async getTaskStats(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId } = req.params;
+
+      // Vérifier l'accès au workspace
+      const member = await workspaceService.getWorkspaceMember(workspaceId, req.user.id);
+      if (!member) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to workspace',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const stats = await taskService.getTaskStats(workspaceId);
+
+      res.json({
+        success: true,
+        data: { stats },
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Get task stats error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get task stats',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Rechercher des tâches
+  static async searchTasks(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId } = req.params;
+      const { q } = req.query;
+
+      if (!q) {
+        res.status(400).json({
+          success: false,
+          error: 'Search query is required',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Vérifier l'accès au workspace
+      const member = await workspaceService.getWorkspaceMember(workspaceId, req.user.id);
+      if (!member) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to workspace',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const tasks = await taskService.searchTasks(workspaceId, q as string);
+
+      res.json({
+        success: true,
+        data: { tasks },
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Search tasks error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to search tasks',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // 🚀 NOUVELLES FONCTIONNALITÉS AVANCÉES
+
+  // 📊 Analytics des tâches
+  static async getTaskAnalytics(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { workspaceId } = req.params;
+      const { userId } = req.query;
+
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Vérifier l'accès au workspace
+      const member = await workspaceService.getWorkspaceMember(workspaceId, req.user.id);
+      if (!member) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to workspace',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const analytics = await taskService.getTaskAnalytics(workspaceId, userId as string);
+      
+      res.json({
+        success: true,
+        data: analytics,
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Error getting task analytics:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Internal server error',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // 🎯 Suggestions intelligentes de tâches
+  static async getTaskSuggestions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { workspaceId, userId } = req.params;
+
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Vérifier l'accès au workspace
+      const member = await workspaceService.getWorkspaceMember(workspaceId, req.user.id);
+      if (!member) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to workspace',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const suggestions = await taskService.getTaskSuggestions(workspaceId, userId);
+      
+      res.json({
+        success: true,
+        data: suggestions,
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Error getting task suggestions:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Internal server error',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // 📅 Deadlines et rappels
+  static async getUpcomingDeadlines(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { workspaceId } = req.params;
+      const { days = 7 } = req.query;
+
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Vérifier l'accès au workspace
+      const member = await workspaceService.getWorkspaceMember(workspaceId, req.user.id);
+      if (!member) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to workspace',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const deadlines = await taskService.getUpcomingDeadlines(workspaceId, Number(days));
+      
+      res.json({
+        success: true,
+        data: deadlines,
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Error getting upcoming deadlines:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Internal server error',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // 🔄 Mise à jour de progression avancée
+  static async updateTaskProgress(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { taskId } = req.params;
+      const { status, actual_time, notes, completed_at } = req.body;
+
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Vérifier l'accès à la tâche
+      const hasAccess = await taskService.hasTaskAccess(taskId, req.user.id);
+      if (!hasAccess) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to task',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const updatedTask = await taskService.updateTaskProgress(taskId, {
+        status,
+        actual_time,
+        notes,
+        completed_at: completed_at ? new Date(completed_at) : undefined
+      });
+      
+      res.json({
+        success: true,
+        data: updatedTask,
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Error updating task progress:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Internal server error',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // 🏷️ Tags populaires
+  static async getPopularTags(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { workspaceId } = req.params;
+      const { limit = 10 } = req.query;
+
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Vérifier l'accès au workspace
+      const member = await workspaceService.getWorkspaceMember(workspaceId, req.user.id);
+      if (!member) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to workspace',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const tags = await taskService.getPopularTags(workspaceId, Number(limit));
+      
+      res.json({
+        success: true,
+        data: tags,
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Error getting popular tags:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Internal server error',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // 🚀 NOUVELLES MÉTHODES AVEC PAGINATION
+
+  // Récupérer les tâches d'un workspace avec pagination
+  static async getWorkspaceTasksPaginated(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId } = req.params;
+      const { status, priority, assigned_to, tags, due_date_from, due_date_to, created_by, search } = req.query;
+
+      // Extraire les paramètres de pagination
+      const paginationParams = extractPaginationParams(req);
+
+      // Vérifier l'accès au workspace
+      const member = await workspaceService.getWorkspaceMember(workspaceId, req.user.id);
+      if (!member) {
+        res.status(403).json({
+          success: false,
+          error: 'Access denied to workspace',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      // Construire le filtre
+      const filter = {
+        status: status ? (Array.isArray(status) ? status : [status]) : undefined,
+        priority: priority ? (Array.isArray(priority) ? priority : [priority]) : undefined,
+        assigned_to: assigned_to as string,
+        tags: tags ? (Array.isArray(tags) ? tags : [tags]) : undefined,
+        due_date_from: due_date_from ? new Date(due_date_from as string) : undefined,
+        due_date_to: due_date_to ? new Date(due_date_to as string) : undefined,
+        created_by: created_by as string,
+        search: search as string
+      };
+
+      const result = await taskService.getWorkspaceTasksPaginated(workspaceId, paginationParams, filter);
+
+      res.json({
+        success: true,
+        data: result.data,
+        pagination: result.pagination,
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Get workspace tasks paginated error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get workspace tasks',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Récupérer les tâches de l'utilisateur avec pagination
+  static async getUserTasksPaginated(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({
+          success: false,
+          error: 'Not authenticated',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const { workspaceId } = req.query;
+
+      // Extraire les paramètres de pagination
+      const paginationParams = extractPaginationParams(req);
+
+      const result = await taskService.getUserTasksPaginated(
+        req.user.id, 
+        paginationParams, 
+        workspaceId as string
+      );
+
+      res.json({
+        success: true,
+        data: result.data,
+        pagination: result.pagination,
+        timestamp: new Date()
+      });
+    } catch (error) {
+      console.error('Get user tasks paginated error:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to get user tasks',
+        timestamp: new Date()
+      });
+    }
+  }
+}

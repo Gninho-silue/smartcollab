@@ -1,0 +1,96 @@
+import { Router } from 'express';
+import { AIController } from '../controllers/ai.controller';
+import { authenticateToken, requireWorkspaceAccess } from '../middlewares/auth';
+import { validateRequest, validateParams, validateQuery } from '../middlewares/validation';
+import { aiSchemas } from '../validators/schemas';
+
+const router = Router();
+
+// Routes pour le statut du service IA (pas d'authentification requise)
+router.get(
+  '/status',
+  AIController.getAIStatus
+);
+
+// Middleware d'authentification pour toutes les autres routes
+router.use(authenticateToken);
+
+// Routes pour l'analyse des patterns de productivité
+router.post(
+  '/analyze/:userId/:workspaceId',
+  requireWorkspaceAccess,
+  validateRequest(aiSchemas.analyze),
+  AIController.analyzeProductivityPatterns
+);
+
+// Routes pour la génération de suggestions
+router.post(
+  '/suggestions',
+  validateRequest(aiSchemas.suggestions),
+  AIController.generateSuggestions
+);
+
+// Routes pour l'analyse de l'efficacité de collaboration
+router.get(
+  '/collaboration/:workspaceId',
+  requireWorkspaceAccess,
+  validateQuery(aiSchemas.analyze),
+  AIController.analyzeCollaborationEffectiveness
+);
+
+// Routes pour les recommandations personnalisées
+router.get(
+  '/recommendations/:userId/:workspaceId',
+  requireWorkspaceAccess,
+  validateQuery(aiSchemas.analyze),
+  AIController.getPersonalizedRecommendations
+);
+
+// Routes pour l'analyse de sentiment des messages
+router.post(
+  '/sentiment',
+  validateRequest(aiSchemas.suggestions),
+  AIController.analyzeMessageSentiment
+);
+
+// Routes pour l'optimisation du planning de travail
+router.post(
+  '/schedule/:userId/:workspaceId',
+  requireWorkspaceAccess,
+  validateRequest(aiSchemas.analyze),
+  AIController.optimizeWorkSchedule
+);
+
+// Routes pour la détection d'anomalies
+router.get(
+  '/anomalies/:userId/:workspaceId',
+  requireWorkspaceAccess,
+  validateQuery(aiSchemas.analyze),
+  AIController.detectWorkPatternAnomalies
+);
+
+// 🤖 NOUVELLES ROUTES AI FEATURES
+
+// AI Chat Assistant
+router.post(
+  '/chat-assistant',
+  validateRequest(aiSchemas.chatAssistant),
+  AIController.chatAssistant
+);
+
+// Auto-summaries
+router.post(
+  '/auto-summary',
+  validateRequest(aiSchemas.autoSummary),
+  AIController.generateAutoSummary
+);
+
+// Smart Suggestions
+router.post(
+  '/smart-suggestions/:workspaceId/:userId',
+  requireWorkspaceAccess,
+  validateRequest(aiSchemas.smartSuggestions),
+  AIController.getSmartSuggestions
+);
+
+export default router;

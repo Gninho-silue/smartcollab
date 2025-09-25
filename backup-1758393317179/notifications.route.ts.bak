@@ -1,0 +1,107 @@
+import { Router } from 'express';
+import { NotificationController } from '../controllers/notification.controller';
+import { authenticateToken } from '../middlewares/auth';
+import { validateRequest, validateParams, validateQuery } from '../middlewares/validation';
+import { notificationSchemas, paginationSchemas, filterSchemas } from '../validators/schemas';
+
+const router = Router();
+
+// Middleware d'authentification pour toutes les routes
+router.use(authenticateToken);
+
+// Routes pour obtenir les notifications d'un utilisateur
+router.get(
+  '/:userId',
+  validateParams(notificationSchemas.getById),
+  validateQuery(notificationSchemas.getUserNotifications),
+  NotificationController.getUserNotifications
+);
+
+// Routes pour marquer une notification comme lue
+router.put(
+  '/:notificationId/read',
+  validateRequest(notificationSchemas.markAsRead),
+  NotificationController.markNotificationAsRead
+);
+
+// Routes pour marquer toutes les notifications comme lues
+router.put(
+  '/read-all/:userId',
+  validateRequest(notificationSchemas.markAllAsRead),
+  NotificationController.markAllNotificationsAsRead
+);
+
+// Routes pour créer une nouvelle notification
+router.post(
+  '/',
+  validateRequest(notificationSchemas.create),
+  NotificationController.createNotification
+);
+
+// Routes pour supprimer une notification
+router.delete(
+  '/:notificationId',
+  validateRequest(notificationSchemas.delete),
+  NotificationController.deleteNotification
+);
+
+// Routes pour obtenir les statistiques des notifications
+router.get(
+  '/stats/:userId',
+  validateQuery(filterSchemas.query),
+  NotificationController.getNotificationStats
+);
+
+// Routes pour mettre à jour les préférences de notification
+router.put(
+  '/preferences/:userId',
+  validateRequest(notificationSchemas.updatePreferences),
+  NotificationController.updateNotificationPreferences
+);
+
+// Routes pour obtenir les préférences de notification
+router.get(
+  '/preferences/:userId',
+  validateParams(notificationSchemas.getById),
+  NotificationController.getNotificationPreferences
+);
+
+// Routes pour envoyer des notifications push
+router.post(
+  '/push',
+  validateRequest(notificationSchemas.pushNotification),
+  NotificationController.sendPushNotification
+);
+
+// Routes pour obtenir l'historique des notifications
+router.get(
+  '/history/:userId',
+  validateParams(notificationSchemas.getById),
+  validateQuery(paginationSchemas.query),
+  validateQuery(filterSchemas.query),
+  NotificationController.getNotificationHistory
+);
+
+// Routes pour créer une notification intelligente
+router.post(
+  '/smart',
+  validateRequest(notificationSchemas.smartNotification),
+  NotificationController.createSmartNotification
+);
+
+// Routes pour générer un digest quotidien
+router.post(
+  '/digest/:userId/:workspaceId',
+  validateParams(notificationSchemas.generateDigest),
+  NotificationController.generateDailyDigest
+);
+
+// Routes pour rechercher dans les notifications
+router.get(
+  '/search/:userId',
+  validateParams(notificationSchemas.getById),
+  validateQuery(notificationSchemas.search),
+  NotificationController.searchNotifications
+);
+
+export default router;

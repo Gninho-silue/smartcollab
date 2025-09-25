@@ -1,0 +1,246 @@
+import { Request, Response } from 'express';
+import { AuthenticatedRequest } from '../types';
+import aiService from '../services/aiService';
+
+export class AIController {
+  // Analyser les patterns de productivité d'un utilisateur
+  static async analyzeProductivityPatterns(req: AuthenticatedRequest, res: Response) {
+    try {
+      const { userId, workspaceId } = req.params;
+      const insights = await aiService.analyzeProductivityPatterns(userId, workspaceId);
+      
+      res.json({ success: true, statusCode: 200, data: insights, timestamp: new Date() });
+    } catch (error) {
+      console.error('Error analyzing productivity patterns:', error);
+      res.status(500).json({ success: false, statusCode: 500, error: 'Internal server error', timestamp: new Date() });
+    }
+  }
+
+  // Générer des suggestions IA
+  static async generateSuggestions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { context } = req.body;
+      if (!context) {
+       res.status(400).json({ success: false, statusCode: 400, error: 'Context is required', timestamp: new Date() });
+       return;
+      }
+      const suggestions = await aiService.generateTeamSuggestions(context);
+      res.json({ success: true, statusCode: 200, data: suggestions, timestamp: new Date() });
+    } catch (error) {
+      console.error('Error generating AI suggestions:', error);
+      res.status(500).json({ success: false, statusCode: 500, error: 'Internal server error', timestamp: new Date() });
+    }
+  }
+
+  // Analyser l'efficacité de la collaboration
+  static async analyzeCollaborationEffectiveness(req: AuthenticatedRequest, res: Response) {
+    try {
+      const { workspaceId } = req.params;
+      const insights = await aiService.analyzeCollaborationEffectiveness(workspaceId);
+      res.json({ success: true, statusCode: 200, data: insights, timestamp: new Date() });
+    } catch (error) {
+      console.error('Error analyzing collaboration effectiveness:', error);
+      res.status(500).json({ success: false, statusCode: 500, error: 'Internal server error', timestamp: new Date() });
+    }
+  }
+
+  // 🤖 AI CHAT ASSISTANT - Nouveau endpoint
+  static async chatAssistant(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { message, workspaceId, roomId, recentMessages } = req.body;
+      
+      if (!message || !workspaceId || !roomId) {
+        res.status(400).json({
+          success: false,
+          error: 'Message, workspaceId, and roomId are required',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const context = {
+        workspaceId,
+        roomId,
+        userId: req.user?.id || '',
+        recentMessages: recentMessages || [],
+        userPreferences: {} // TODO: Ajouter les préférences utilisateur si nécessaire
+      };
+
+      const aiResponse = await aiService.generateChatAssistantResponse(message, context);
+      
+      res.json({
+        success: true,
+        data: aiResponse,
+        timestamp: new Date()
+      });
+
+    } catch (error) {
+      console.error('❌ Error in AI chat assistant:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to generate AI response',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // 📝 AUTO-SUMMARIES - Nouveau endpoint
+  static async generateAutoSummary(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { workspaceId, roomId, messages, summaryType, timeRange } = req.body;
+      
+      if (!workspaceId || !roomId || !messages) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId, roomId, and messages are required',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const context = {
+        workspaceId,
+        roomId,
+        summaryType: summaryType || 'conversation',
+        timeRange: timeRange || 'recent'
+      };
+
+      const summary = await aiService.generateAutoSummary(messages, context);
+      
+      res.json({
+        success: true,
+        data: summary,
+        timestamp: new Date()
+      });
+
+    } catch (error) {
+      console.error('❌ Error generating auto-summary:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to generate auto-summary',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // 💡 SMART SUGGESTIONS - Nouveau endpoint
+  static async getSmartSuggestions(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { workspaceId, userId } = req.params;
+      const { recentActivity, currentTasks, teamMetrics } = req.body;
+      
+      if (!workspaceId || !userId) {
+        res.status(400).json({
+          success: false,
+          error: 'workspaceId and userId are required',
+          timestamp: new Date()
+        });
+        return;
+      }
+
+      const context = {
+        workspaceId,
+        userId,
+        recentActivity: recentActivity || [],
+        currentTasks: currentTasks || [],
+        teamMetrics: teamMetrics || null
+      };
+
+      const suggestions = await aiService.generateSmartSuggestions(context);
+      
+      res.json({
+        success: true,
+        data: suggestions,
+        timestamp: new Date()
+      });
+
+    } catch (error) {
+      console.error('❌ Error generating smart suggestions:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to generate smart suggestions',
+        timestamp: new Date()
+      });
+    }
+  }
+
+  // Obtenir des recommandations personnalisées
+  static async getPersonalizedRecommendations(req: AuthenticatedRequest, res: Response) {
+    try {
+      const { userId, workspaceId } = req.params;
+      const { category = 'productivity' } = req.query;
+      const recommendations = await aiService.getPersonalizedRecommendations(userId, workspaceId, String(category));
+      res.json({ success: true, statusCode: 200, data: recommendations, timestamp: new Date() });
+    } catch (error) {
+      console.error('Error getting personalized recommendations:', error);
+      res.status(500).json({ success: false, statusCode: 500, error: 'Internal server error', timestamp: new Date() });
+    }
+  }
+
+  // Analyser le sentiment des messages
+  static async analyzeMessageSentiment(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const { messages } = req.body;
+      if (!Array.isArray(messages) || messages.length === 0) {
+        res.status(400).json({ success: false, statusCode: 400, error: 'Messages array is required', timestamp: new Date() });
+        return;
+      }
+      const sentimentAnalysis = await aiService.analyzeSentiment(messages);
+      res.json({ success: true, statusCode: 200, data: sentimentAnalysis, timestamp: new Date() });
+    } catch (error) {
+      console.error('Error analyzing message sentiment:', error);
+      res.status(500).json({ success: false, statusCode: 500, error: 'Internal server error', timestamp: new Date() });
+    }
+  }
+
+  // Optimiser le planning de travail
+  static async optimizeWorkSchedule(req: AuthenticatedRequest, res: Response) {
+    try {
+      const { userId, workspaceId } = req.params;
+      const { preferences, constraints } = req.body;
+      const schedule = await aiService.optimizeWorkSchedule(userId, workspaceId, preferences, constraints);
+      res.json({ success: true, statusCode: 200, data: schedule, timestamp: new Date() });
+    } catch (error) {
+      console.error('Error optimizing work schedule:', error);
+      res.status(500).json({ success: false, statusCode: 500, error: 'Internal server error', timestamp: new Date() });
+    }
+  }
+
+  // Détecter les anomalies dans les patterns de travail
+  static async detectWorkPatternAnomalies(req: AuthenticatedRequest, res: Response) {
+    try {
+      const { userId, workspaceId } = req.params;
+      const { threshold = 0.8 } = req.query;
+      const anomalies = await aiService.detectWorkPatternAnomalies(userId, workspaceId, Number(threshold));
+      res.json({ success: true, statusCode: 200, data: anomalies, timestamp: new Date() });
+    } catch (error) {
+      console.error('Error detecting work pattern anomalies:', error);
+      res.status(500).json({ success: false, statusCode: 500, error: 'Internal server error', timestamp: new Date() });
+    }
+  }
+
+  // Obtenir le statut du service IA
+  static async getAIStatus(req: Request, res: Response) {
+    try {
+      const status = await aiService.getServiceStatus();
+      res.json({ success: true, statusCode: 200, data: status, timestamp: new Date() });
+    } catch (error) {
+      console.error('Error getting AI service status:', error);
+      res.status(500).json({ success: false, statusCode: 500, error: 'Internal server error', timestamp: new Date() });
+    }
+  }
+
+  // Rafraîchir le cache
+  static async refreshInsights(req: AuthenticatedRequest, res: Response) {
+    try {
+      const { userId, workspaceId } = req.params;
+      const insights = await aiService.analyzeProductivityPatterns(userId, workspaceId);
+      await aiService.cacheInsights(userId, workspaceId, insights);
+      res.json({ success: true, statusCode: 200, data: insights, timestamp: new Date() });
+    } catch (error) {
+      console.error('Error refreshing insights:', error);
+      res.status(500).json({ success: false, statusCode: 500, error: 'Internal server error', timestamp: new Date() });
+    }
+  }
+
+}
